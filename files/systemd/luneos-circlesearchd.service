@@ -1,0 +1,12 @@
+[Unit]
+Description=LuneOS Circle Search service (on-device OCR, brokered translation)
+Requires=ls-hubd.service
+After=ls-hubd.service
+
+[Service]
+Type=simple
+Restart=on-failure
+ExecStart=/usr/sbin/luneos-circlesearchd
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+{
+    "exeName":"@WEBOS_INSTALL_SBINDIR@/luneos-circlesearchd",
+    "trustLevel": "oem",
+    "type": "privileged",
+    "allowedNames": ["com.webos.service.circlesearch"],
+    "permissions": [
+        {
+            "service":"com.webos.service.circlesearch",
+            "inbound":["*"],
+            "outbound":["*"]
+        }
+    ]
+}

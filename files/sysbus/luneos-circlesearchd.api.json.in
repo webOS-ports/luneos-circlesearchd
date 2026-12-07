@@ -1,0 +1,10 @@
+{
+    "circlesearch.operation": [
+        "com.webos.service.circlesearch/getStatus",
+        "com.webos.service.circlesearch/recognizeText",
+        "com.webos.service.circlesearch/translate"
+    ],
+    "circlesearch.query": [
+        "com.webos.service.circlesearch/getStatus"
+    ]
+}

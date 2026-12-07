@@ -1,0 +1,10 @@
+{
+    "com.webos.service.circlesearch": [
+        "circlesearch.operation",
+        "circlesearch.query"
+    ],
+    "com.webos.surfacemanager*": [
+        "circlesearch.operation",
+        "circlesearch.query"
+    ]
+}

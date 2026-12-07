@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=com.webos.service.circlesearch
+Exec=@WEBOS_INSTALL_SBINDIR@/luneos-circlesearchd
+Type=static
