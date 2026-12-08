@@ -55,4 +55,42 @@ inline bool decode(const std::string &in, std::vector<uint8_t> &out)
     // A valid stream has count % 4 in {0,2,3}; 1 leftover group is malformed.
     return (count % 4) != 1;
 }
+
+// Encode raw bytes to standard base64 (with '=' padding). Used to hand a JPEG
+// crop to an image-analysis backend (Google Vision wants image.content base64).
+inline std::string encode(const uint8_t *data, size_t len)
+{
+    static const char tbl[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((len + 2) / 3 * 4);
+
+    size_t i = 0;
+    for (; i + 3 <= len; i += 3)
+    {
+        const uint32_t n = (static_cast<uint32_t>(data[i]) << 16) |
+                           (static_cast<uint32_t>(data[i + 1]) << 8) |
+                           static_cast<uint32_t>(data[i + 2]);
+        out.push_back(tbl[(n >> 18) & 0x3F]);
+        out.push_back(tbl[(n >> 12) & 0x3F]);
+        out.push_back(tbl[(n >> 6) & 0x3F]);
+        out.push_back(tbl[n & 0x3F]);
+    }
+    if (i < len) // 1 or 2 bytes left
+    {
+        const bool two   = (i + 1 < len);
+        const uint32_t n = (static_cast<uint32_t>(data[i]) << 16) |
+                           (two ? static_cast<uint32_t>(data[i + 1]) << 8 : 0u);
+        out.push_back(tbl[(n >> 18) & 0x3F]);
+        out.push_back(tbl[(n >> 12) & 0x3F]);
+        out.push_back(two ? tbl[(n >> 6) & 0x3F] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+inline std::string encode(const std::vector<uint8_t> &in)
+{
+    return encode(in.data(), in.size());
+}
 } // namespace b64

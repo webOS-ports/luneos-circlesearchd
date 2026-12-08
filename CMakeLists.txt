@@ -34,6 +34,10 @@ include_directories(${LEPTONICA_INCLUDE_DIRS})
 pkg_check_modules(CURL REQUIRED libcurl)
 include_directories(${CURL_INCLUDE_DIRS})
 
+# OpenSSL (libcrypto) signs the service-account JWT (RS256) for the Vision backend.
+pkg_check_modules(CRYPTO REQUIRED libcrypto)
+include_directories(${CRYPTO_INCLUDE_DIRS})
+
 webos_add_compiler_flags(ALL -Wall -Wextra)
 webos_add_linker_options(ALL --no-undefined)
 
@@ -48,6 +52,7 @@ target_link_libraries(luneos-circlesearchd
     ${TESSERACT_LDFLAGS}
     ${LEPTONICA_LDFLAGS}
     ${CURL_LDFLAGS}
+    ${CRYPTO_LDFLAGS}
     pthread)
 
 webos_build_daemon()

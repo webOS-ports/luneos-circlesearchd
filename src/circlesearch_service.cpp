@@ -5,6 +5,7 @@
 
 #include "base64.h"
 #include "translate_client.h"
+#include "vision_client.h"
 
 #include <cstdio>
 
@@ -58,6 +59,10 @@ CircleSearchService::CircleSearchService(LSHandle *handle, std::string tessDir,
     : handle_(handle), tessDir_(std::move(tessDir)), configPath_(std::move(configPath)),
       context_(g_main_context_default())
 {
+    // vision.json lives beside translate.json (same /etc/circlesearch dir).
+    const size_t slash = configPath_.find_last_of('/');
+    visionConfigPath_  = (slash == std::string::npos ? std::string() : configPath_.substr(0, slash + 1)) +
+                        "vision.json";
 }
 
 CircleSearchService::~CircleSearchService()
@@ -89,6 +94,8 @@ bool CircleSearchService::start()
         {"getStatus", &CircleSearchService::cbGetStatus, LUNA_METHOD_FLAGS_NONE},
         {"recognizeText", &CircleSearchService::cbRecognizeText, LUNA_METHOD_FLAGS_NONE},
         {"translate", &CircleSearchService::cbTranslate, LUNA_METHOD_FLAGS_NONE},
+        {"visualSearch", &CircleSearchService::cbVisualSearch, LUNA_METHOD_FLAGS_NONE},
+        {"discardFrame", &CircleSearchService::cbDiscardFrame, LUNA_METHOD_FLAGS_NONE},
         {nullptr, nullptr, LUNA_METHOD_FLAGS_NONE},
     };
 
@@ -114,12 +121,14 @@ bool CircleSearchService::start()
 
 std::string CircleSearchService::statusPayload()
 {
-    const TranslateConfig cfg = loadTranslateConfig(configPath_);
+    const TranslateConfig cfg  = loadTranslateConfig(configPath_);
+    const VisionConfig visionCfg = loadVisionConfig(visionConfigPath_);
     json j{
         {"returnValue", true},
         {"ocrAvailable", ocr_.ready()},
         {"languages", ocr_.ready() ? ocr_.languages() : ""},
         {"translateConfigured", cfg.configured},
+        {"visionConfigured", visionCfg.configured},
     };
     return j.dump();
 }
@@ -151,31 +160,11 @@ bool CircleSearchService::cbGetStatus(LSHandle *sh, LSMessage *msg, void *ctx)
     return true;
 }
 
-bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ctx)
+bool CircleSearchService::fillImageJob(LSHandle *sh, LSMessage *msg, const json &j, JobKind kind,
+                                      Job &job)
 {
-    (void)sh;
-    auto *self = static_cast<CircleSearchService *>(ctx);
-
-    const char *payload = LSMessageGetPayload(msg);
-    json j;
-    try
-    {
-        j = payload ? json::parse(payload) : json::object();
-    }
-    catch (const std::exception &)
-    {
-        LSError err;
-        LSErrorInit(&err);
-        const std::string reply = errorReply("invalid JSON");
-        LSMessageReply(sh, msg, reply.c_str(), &err);
-        LSErrorFree(&err);
-        return true;
-    }
-
-    Job job;
-    job.kind      = JobKind::Ocr;
-    job.roi       = parseRect(j);
-    job.languages = j.value("languages", "");
+    job.kind = kind;
+    job.roi  = parseRect(j);
 
     const std::string inlineImage = j.value("image", "");
     const std::string path        = j.value("path", "");
@@ -188,7 +177,7 @@ bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ct
             const std::string reply = errorReply("invalid base64 image");
             LSMessageReply(sh, msg, reply.c_str(), &err);
             LSErrorFree(&err);
-            return true;
+            return false;
         }
     }
     else if (!path.empty())
@@ -203,8 +192,82 @@ bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ct
         const std::string reply = errorReply("need 'image' (base64) or 'path'");
         LSMessageReply(sh, msg, reply.c_str(), &err);
         LSErrorFree(&err);
-        return true;
+        return false;
     }
+    return true;
+}
+
+// Parse a payload, reply "invalid JSON" and return false on failure.
+namespace
+{
+bool parsePayload(LSHandle *sh, LSMessage *msg, json &out)
+{
+    const char *payload = LSMessageGetPayload(msg);
+    try
+    {
+        out = payload ? json::parse(payload) : json::object();
+    }
+    catch (const std::exception &)
+    {
+        LSError err;
+        LSErrorInit(&err);
+        const std::string reply = errorReply("invalid JSON");
+        LSMessageReply(sh, msg, reply.c_str(), &err);
+        LSErrorFree(&err);
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<CircleSearchService *>(ctx);
+
+    json j;
+    if (!parsePayload(sh, msg, j))
+        return true;
+
+    Job job;
+    if (!fillImageJob(sh, msg, j, JobKind::Ocr, job))
+        return true;
+    job.languages = j.value("languages", "");
+
+    LSMessageRef(msg);
+    job.msg = msg;
+    self->enqueue(std::move(job));
+    return true;
+}
+
+bool CircleSearchService::cbVisualSearch(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<CircleSearchService *>(ctx);
+
+    json j;
+    if (!parsePayload(sh, msg, j))
+        return true;
+
+    Job job;
+    if (!fillImageJob(sh, msg, j, JobKind::VisualSearch, job))
+        return true;
+
+    LSMessageRef(msg);
+    job.msg = msg;
+    self->enqueue(std::move(job));
+    return true;
+}
+
+bool CircleSearchService::cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<CircleSearchService *>(ctx);
+
+    json j;
+    if (!parsePayload(sh, msg, j))
+        return true;
+
+    Job job;
+    job.kind      = JobKind::DiscardFrame;
+    job.imagePath = j.value("path", "");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -286,6 +349,12 @@ void CircleSearchService::workerLoop()
         case JobKind::Translate:
             runTranslate(job);
             break;
+        case JobKind::VisualSearch:
+            runVisualSearch(job);
+            break;
+        case JobKind::DiscardFrame:
+            runDiscard(job);
+            break;
         }
     }
 }
@@ -306,20 +375,10 @@ void CircleSearchService::runOcr(Job &job)
     }
 
     cv::Mat image;
-    if (!job.imageBytes.empty())
-        image = cv::imdecode(job.imageBytes, cv::IMREAD_COLOR);
-    else if (!job.imagePath.empty())
+    std::string loadErr;
+    if (!loadJobImage(job, image, loadErr))
     {
-        image = cv::imread(job.imagePath, cv::IMREAD_COLOR);
-        // A frozen screen may hold sensitive content; drop it as soon as it is
-        // read, before the (slower) recognition even runs.
-        if (job.deleteAfter && std::remove(job.imagePath.c_str()) != 0)
-            g_warning("could not remove frame %s", job.imagePath.c_str());
-    }
-
-    if (image.empty())
-    {
-        replyOnMainLoop(job.msg, errorReply("could not decode image"));
+        replyOnMainLoop(job.msg, errorReply(loadErr.c_str()));
         return;
     }
 
@@ -356,6 +415,101 @@ void CircleSearchService::runTranslate(Job &job)
                      {"translatedText", r.translatedText},
                      {"detectedSource", r.detectedSource}};
     replyOnMainLoop(job.msg, reply.dump());
+}
+
+bool CircleSearchService::loadJobImage(Job &job, cv::Mat &out, std::string &errorText)
+{
+    if (!job.imageBytes.empty())
+        out = cv::imdecode(job.imageBytes, cv::IMREAD_COLOR);
+    else if (!job.imagePath.empty())
+    {
+        out = cv::imread(job.imagePath, cv::IMREAD_COLOR);
+        // A frozen screen may hold sensitive content; drop it as soon as it is
+        // read, before the (slower) analysis even runs.
+        if (job.deleteAfter && std::remove(job.imagePath.c_str()) != 0)
+            g_warning("could not remove frame %s", job.imagePath.c_str());
+    }
+
+    if (out.empty())
+    {
+        errorText = "could not decode image";
+        return false;
+    }
+    return true;
+}
+
+void CircleSearchService::runVisualSearch(Job &job)
+{
+    const VisionConfig cfg = loadVisionConfig(visionConfigPath_);
+    if (!cfg.configured)
+    {
+        replyOnMainLoop(job.msg, errorReply("visual search backend not configured"));
+        return;
+    }
+
+    cv::Mat image;
+    std::string loadErr;
+    if (!loadJobImage(job, image, loadErr))
+    {
+        replyOnMainLoop(job.msg, errorReply(loadErr.c_str()));
+        return;
+    }
+
+    // Crop the circled region (empty roi -> the whole frame), clamped to the image.
+    cv::Rect area(0, 0, image.cols, image.rows);
+    if (job.roi.width > 0 && job.roi.height > 0)
+        area &= job.roi;
+    if (area.width <= 0 || area.height <= 0)
+    {
+        replyOnMainLoop(job.msg, errorReply("region is outside the image"));
+        return;
+    }
+    const cv::Mat region = image(area);
+
+    std::vector<uint8_t> jpeg;
+    const std::vector<int> params{cv::IMWRITE_JPEG_QUALITY, 85};
+    if (!cv::imencode(".jpg", region, jpeg, params) || jpeg.empty())
+    {
+        replyOnMainLoop(job.msg, errorReply("could not encode region"));
+        return;
+    }
+
+    const VisionResult r = identifyImage(cfg, jpeg);
+    if (!r.ok)
+    {
+        replyOnMainLoop(job.msg, errorReply(r.errorText.c_str()));
+        return;
+    }
+
+    json entities = json::array();
+    for (const std::string &e : r.entities)
+        entities.push_back(e);
+    json similar = json::array();
+    for (const std::string &u : r.similarImages)
+        similar.push_back(u);
+    json pages = json::array();
+    for (const VisionMatch &p : r.pages)
+        pages.push_back(json{{"title", p.title}, {"url", p.url}});
+
+    const json reply{{"returnValue", true},
+                     {"label", r.label},
+                     {"entities", entities},
+                     {"similarImages", similar},
+                     {"pages", pages}};
+    replyOnMainLoop(job.msg, reply.dump());
+}
+
+void CircleSearchService::runDiscard(Job &job)
+{
+    // Best-effort cleanup of a frozen capture. Only unlink inside the shell's
+    // screencapture directory, never an arbitrary path a caller might pass.
+    const std::string &p = job.imagePath;
+    const bool safe = !p.empty() && p.find("/screencaptures/") != std::string::npos &&
+                      p.find("..") == std::string::npos && p.rfind(".png") == p.size() - 4;
+    if (safe && std::remove(p.c_str()) != 0)
+        g_warning("discardFrame: could not remove %s", p.c_str());
+
+    replyOnMainLoop(job.msg, json{{"returnValue", true}}.dump());
 }
 
 void CircleSearchService::replyOnMainLoop(LSMessage *msg, const std::string &payload)

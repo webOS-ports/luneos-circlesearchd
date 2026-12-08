@@ -8,9 +8,14 @@
 //
 // Methods:
 //   getStatus      -> what the service can do right now (OCR ready? languages?
-//                     translate configured?). Subscribable.
+//                     translate configured? vision configured?). Subscribable.
 //   recognizeText  -> run OCR on a circled crop, return text + per-word boxes.
 //   translate      -> translate text via the configured LibreTranslate backend.
+//   visualSearch   -> identify a circled crop via the configured vision backend
+//                     (best-guess label + matching images/pages).
+//   discardFrame   -> delete a frozen capture the shell is done with (the shell
+//                     keeps a frame alive across OCR + visualSearch, then drops
+//                     it here on close instead of via recognizeText deleteAfter).
 //
 // OCR (Tesseract is not thread-safe) and the blocking HTTP translate call both
 // run on one worker thread; replies are posted back on the bus main loop. The
@@ -29,6 +34,7 @@
 
 #include <glib.h>
 #include <luna-service2/lunaservice.h>
+#include <nlohmann/json_fwd.hpp>
 
 #include "ocr_engine.h"
 
@@ -47,7 +53,9 @@ private:
     enum class JobKind
     {
         Ocr,
-        Translate
+        Translate,
+        VisualSearch,
+        DiscardFrame
     };
 
     struct Job
@@ -71,6 +79,14 @@ private:
     static bool cbGetStatus(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbTranslate(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbVisualSearch(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx);
+
+    // Shared by recognizeText and visualSearch: build a Job that takes either an
+    // inline base64 image or a file path, with the common validation/error replies.
+    // Returns false (and replies) when neither was given; on success sets kind.
+    static bool fillImageJob(LSHandle *sh, LSMessage *msg, const nlohmann::json &j, JobKind kind,
+                             Job &job);
 
     std::string statusPayload();
 
@@ -79,12 +95,17 @@ private:
     void enqueue(Job &&job);
     void runOcr(Job &job);
     void runTranslate(Job &job);
+    void runVisualSearch(Job &job);
+    void runDiscard(Job &job);
+    // Decode job.imageBytes / read job.imagePath (honouring deleteAfter) into out.
+    bool loadJobImage(Job &job, cv::Mat &out, std::string &errorText);
     // Reply to a held call message on the main loop, then release it.
     void replyOnMainLoop(LSMessage *msg, const std::string &payload);
 
     LSHandle *handle_;
     std::string tessDir_;
-    std::string configPath_;
+    std::string configPath_;       // translate.json
+    std::string visionConfigPath_; // vision.json, beside configPath_
 
     OcrEngine ocr_;
 
