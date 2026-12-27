@@ -57,3 +57,5 @@ target_link_libraries(luneos-circlesearchd
 
 webos_build_daemon()
 webos_build_system_bus_files()
+
+install(DIRECTORY translate-app/ DESTINATION ${WEBOS_INSTALL_WEBOS_APPLICATIONSDIR}/org.webosports.circlesearch.translate)

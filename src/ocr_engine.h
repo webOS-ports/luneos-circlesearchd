@@ -61,7 +61,15 @@ public:
 private:
     static cv::Mat preprocess(const cv::Mat &bgr);
 
+    // The words in a prepared image, scaled to where they are in area. False
+    // if it could not be read.
+    static bool read(tesseract::TessBaseAPI &api, const cv::Mat &image, int segMode,
+                     const cv::Rect &area, std::vector<OcrWord> &words);
+
     std::unique_ptr<tesseract::TessBaseAPI> api_;
+    // These read alongside api_
+    std::unique_ptr<tesseract::TessBaseAPI> plainApi_;
+    std::unique_ptr<tesseract::TessBaseAPI> brightApi_;
     std::string dataDir_;
     std::string languages_;
 };

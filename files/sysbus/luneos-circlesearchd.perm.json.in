@@ -1,10 +1,17 @@
 {
     "com.webos.service.circlesearch": [
         "circlesearch.operation",
-        "circlesearch.query"
+        "circlesearch.query",
+        "application.launcher"
     ],
     "com.webos.surfacemanager*": [
         "circlesearch.operation",
         "circlesearch.query"
+    ],
+    "org.webosports.app.settings.circlesearch*": [
+        "circlesearch.query"
+    ],
+    "org.webosports.circlesearch.translate*": [
+        "circlesearch.translator"
     ]
 }

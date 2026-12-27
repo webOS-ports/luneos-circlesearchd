@@ -10,7 +10,9 @@
 //   getStatus      -> what the service can do right now (OCR ready? languages?
 //                     translate configured? vision configured?). Subscribable.
 //   recognizeText  -> run OCR on a circled crop, return text + per-word boxes.
-//   translate      -> translate text via the configured LibreTranslate backend.
+//   translate      -> translate text via the configured backend, or without one
+//                     via Google in the browser engine (browser_translator.h).
+//   translated     -> the web app that does so, with its answer.
 //   visualSearch   -> identify a circled crop via the configured vision backend
 //                     (best-guess label + matching images/pages).
 //   discardFrame   -> delete a frozen capture the shell is done with (the shell
@@ -36,6 +38,7 @@
 #include <luna-service2/lunaservice.h>
 #include <nlohmann/json_fwd.hpp>
 
+#include "browser_translator.h"
 #include "ocr_engine.h"
 
 class CircleSearchService
@@ -55,6 +58,7 @@ private:
         Ocr,
         Translate,
         VisualSearch,
+        ImageSearch,
         DiscardFrame
     };
 
@@ -73,16 +77,20 @@ private:
         std::string text;
         std::string source;
         std::string target;
+        // ImageSearch: an ImageSearchEngine id
+        std::string engine;
     };
 
     // LS2 entry points
     static bool cbGetStatus(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbTranslate(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbTranslated(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbVisualSearch(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbImageSearch(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx);
 
-    // Shared by recognizeText and visualSearch: build a Job that takes either an
+    // Shared by recognizeText, visualSearch and imageSearch: build a Job that takes either an
     // inline base64 image or a file path, with the common validation/error replies.
     // Returns false (and replies) when neither was given; on success sets kind.
     static bool fillImageJob(LSHandle *sh, LSMessage *msg, const nlohmann::json &j, JobKind kind,
@@ -96,7 +104,10 @@ private:
     void runOcr(Job &job);
     void runTranslate(Job &job);
     void runVisualSearch(Job &job);
+    void runImageSearch(Job &job);
     void runDiscard(Job &job);
+    // The job's region of its image as a JPEG; replies and returns false on failure.
+    bool encodeRegion(Job &job, std::vector<uint8_t> &jpeg);
     // Decode job.imageBytes / read job.imagePath (honouring deleteAfter) into out.
     bool loadJobImage(Job &job, cv::Mat &out, std::string &errorText);
     // Reply to a held call message on the main loop, then release it.
@@ -108,6 +119,7 @@ private:
     std::string visionConfigPath_; // vision.json, beside configPath_
 
     OcrEngine ocr_;
+    BrowserTranslator browserTranslator_; // main loop only
 
     std::thread worker_;
     std::mutex mutex_;
@@ -116,4 +128,5 @@ private:
     bool running_ = false;
 
     GMainContext *context_;
+    GSource *pageTimer_ = nullptr; // removes the image search page; worker thread only
 };

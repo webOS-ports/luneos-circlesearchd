@@ -18,9 +18,22 @@ Translation backend config lives in `/etc/circlesearch/translate.json`:
 `provider` is optional and inferred from the URL when omitted (a
 `googleapis.com` host means Google). Google needs `apiKey` and the v2 endpoint
 `https://translation.googleapis.com/language/translate/v2`; LibreTranslate's
-`apiKey` is optional. Absent file means translation stays off.
+`apiKey` is optional.
 
-Methods: `getStatus`, `recognizeText`, `translate`. See the project spec in the
+Without that file, `translate` goes through the hidden web app in
+`translate-app/` (`org.webosports.circlesearch.translate`), which asks the
+endpoint Google Translate's own web clients use and hands the answer back with
+`translated`. That needs no key, but Google does not document it and may change
+it. It is an app because Google turned the same request down (429) when curl
+made it on the device. Without the app and the file, translation stays off.
+
+`imageSearch` cuts the selected part out of the frame and returns the address of
+a results page. For Google Lens, Bing and SauceNAO that is a local page which
+makes the browser upload the picture; Yandex is sent it by the service and gives
+it a public address. `getStatus` lists the engines, for pictures and for text.
+
+Methods: `getStatus`, `recognizeText`, `translate`, `translated`, `imageSearch`,
+`visualSearch`, `discardFrame`. See the project spec in the
 `circlesearch/` workspace.
 
 Copyright and License Information

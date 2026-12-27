@@ -1,0 +1,11 @@
+{
+    "id": "org.webosports.circlesearch.translate",
+    "version": "0.1.0",
+    "vendor": "WebOS Ports",
+    "type": "web",
+    "main": "index.html",
+    "title": "Circle Search Translator",
+    "icon": "icon.png",
+    "visible": false,
+    "noWindow": true
+}
