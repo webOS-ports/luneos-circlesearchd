@@ -59,6 +59,7 @@ private:
         Translate,
         VisualSearch,
         ImageSearch,
+        KnownWords,
         DiscardFrame
     };
 
@@ -76,7 +77,7 @@ private:
         // Translate
         std::string text;
         std::string source;
-        std::string target;
+        std::string target; // or the language to look the words up in
         // ImageSearch: an ImageSearchEngine id
         std::string engine;
     };
@@ -88,6 +89,7 @@ private:
     static bool cbTranslated(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbVisualSearch(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbImageSearch(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbKnownWords(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx);
 
     // Shared by recognizeText, visualSearch and imageSearch: build a Job that takes either an

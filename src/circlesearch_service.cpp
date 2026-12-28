@@ -5,6 +5,7 @@
 
 #include "base64.h"
 #include "image_search.h"
+#include "known_words.h"
 #include "text_search.h"
 #include "translate_client.h"
 #include "vision_client.h"
@@ -118,6 +119,7 @@ bool CircleSearchService::start()
         {"translated", &CircleSearchService::cbTranslated, LUNA_METHOD_FLAGS_NONE},
         {"visualSearch", &CircleSearchService::cbVisualSearch, LUNA_METHOD_FLAGS_NONE},
         {"imageSearch", &CircleSearchService::cbImageSearch, LUNA_METHOD_FLAGS_NONE},
+        {"knownWords", &CircleSearchService::cbKnownWords, LUNA_METHOD_FLAGS_NONE},
         {"discardFrame", &CircleSearchService::cbDiscardFrame, LUNA_METHOD_FLAGS_NONE},
         {nullptr, nullptr, LUNA_METHOD_FLAGS_NONE},
     };
@@ -308,6 +310,25 @@ bool CircleSearchService::cbImageSearch(LSHandle *sh, LSMessage *msg, void *ctx)
     return true;
 }
 
+bool CircleSearchService::cbKnownWords(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<CircleSearchService *>(ctx);
+
+    json j;
+    if (!parsePayload(sh, msg, j))
+        return true;
+
+    Job job;
+    job.kind   = JobKind::KnownWords;
+    job.text   = j.value("text", "");
+    job.target = j.value("language", "");
+
+    LSMessageRef(msg);
+    job.msg = msg;
+    self->enqueue(std::move(job));
+    return true;
+}
+
 bool CircleSearchService::cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx)
 {
     auto *self = static_cast<CircleSearchService *>(ctx);
@@ -441,6 +462,10 @@ void CircleSearchService::workerLoop()
             break;
         case JobKind::ImageSearch:
             runImageSearch(job);
+            break;
+        case JobKind::KnownWords:
+            replyOnMainLoop(job.msg, json{{"returnValue", true},
+                                          {"known", knownWords(job.text, job.target)}}.dump());
             break;
         case JobKind::DiscardFrame:
             runDiscard(job);

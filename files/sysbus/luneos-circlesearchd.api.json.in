@@ -5,6 +5,7 @@
         "com.webos.service.circlesearch/translate",
         "com.webos.service.circlesearch/visualSearch",
         "com.webos.service.circlesearch/imageSearch",
+        "com.webos.service.circlesearch/knownWords",
         "com.webos.service.circlesearch/discardFrame"
     ],
     "circlesearch.query": [

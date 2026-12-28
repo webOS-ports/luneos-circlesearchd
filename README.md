@@ -33,6 +33,7 @@ makes the browser upload the picture; Yandex is sent it by the service and gives
 it a public address. `getStatus` lists the engines, for pictures and for text.
 
 Methods: `getStatus`, `recognizeText`, `translate`, `translated`, `imageSearch`,
+`knownWords` (whether a text is made of words of one language),
 `visualSearch`, `discardFrame`. See the project spec in the
 `circlesearch/` workspace.
 
