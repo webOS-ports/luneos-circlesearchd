@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <future>
 
@@ -12,6 +13,7 @@
 #include <opencv2/imgproc.hpp>
 #include <tesseract/baseapi.h>
 #include <tesseract/ocrclass.h>
+#include <tesseract/publictypes.h>
 
 namespace
 {
@@ -91,6 +93,116 @@ void combine(std::vector<OcrWord> &words, const std::vector<OcrWord> &plain)
             words.erase(std::remove_if(words.begin(), words.end(), there), words.end());
         words.insert(words.begin() + std::min(at, words.size()), word);
     }
+}
+
+// --- text that is not level ----------------------------------------------
+
+constexpr int kAngleSize       = 640;  // the longer side of what the angle is looked for in
+constexpr int kLetterSize      = 80;   // at that size
+constexpr double kLevel        = 4.0;  // degrees Tesseract reads well as they are
+constexpr double kLeastLines   = 2.0;  // how far lines of text stand out from the other directions
+constexpr double kClearLines   = 8.0;
+constexpr double kMuchUnread   = 0.35; // of what could be text
+constexpr float kTurnedSure    = 60.0f;
+constexpr int kMaxTurnedSide   = 2200;
+
+bool isSure(const OcrWord &word)
+{
+    const auto letters = std::count_if(word.text.begin(), word.text.end(),
+                                       [](unsigned char c) { return c >= 0x80 || std::isalnum(c); });
+    return word.confidence >= kTurnedSure && letters >= 3 && 2 * letters > static_cast<long>(word.text.size());
+}
+
+// How much of it is words: what is nonsense is short and unsure
+double sense(const std::vector<OcrWord> &words)
+{
+    double sum = 0;
+    for (const OcrWord &word : words)
+        if (isSure(word))
+            sum += word.text.size() * (word.confidence - 40.0);
+    return sum;
+}
+
+// How much the rows of ink, turned by angle, differ from one to the next: most
+// where they are lines of text and the gaps between them
+double rowContrast(const std::vector<cv::Point2f> &ink, double angle, std::vector<float> &rows)
+{
+    const double s = std::sin(angle * CV_PI / 180), c = std::cos(angle * CV_PI / 180);
+    std::fill(rows.begin(), rows.end(), 0.0f);
+    const float middle = rows.size() / 2.0f;
+    for (const cv::Point2f &p : ink)
+        rows[static_cast<size_t>(middle - p.x * s + p.y * c)] += 1;
+    double sum = 0;
+    for (size_t i = 2; i < rows.size(); ++i)
+        sum += (rows[i] - rows[i - 2]) * (rows[i] - rows[i - 2]);
+    return sum;
+}
+
+// The direction of the lines of text, in degrees clockwise from level, from -90
+// to 90, and how much they stand out. strength is 0 if there is little to go by;
+// left is how much of all that could be text is not in leaveOut.
+double lineAngle(const cv::Mat &gray, const std::vector<cv::Rect> &leaveOut, double &strength, double &left)
+{
+    strength = left = 0;
+    const double scale = std::min(1.0, static_cast<double>(kAngleSize) / std::max(gray.cols, gray.rows));
+    cv::Mat small, background, contrast;
+    cv::resize(gray, small, cv::Size(), scale, scale, cv::INTER_AREA);
+    if (std::min(small.cols, small.rows) < 16)
+        return 0;
+    cv::medianBlur(small, background, 15);
+    cv::absdiff(small, background, contrast);
+    const int all = cv::countNonZero(contrast > kLeastContrast);
+    for (const cv::Rect &r : leaveOut)
+        cv::rectangle(contrast, cv::Rect(static_cast<int>(r.x * scale) - 1, static_cast<int>(r.y * scale) - 1,
+                                         static_cast<int>(r.width * scale) + 3, static_cast<int>(r.height * scale) + 3),
+                      cv::Scalar(0), cv::FILLED);
+    // Only what is the size of a letter or a short word: the edges of bars and
+    // pictures are lines as well, and mostly level.
+    cv::Mat labels, stats, middles;
+    cv::connectedComponentsWithStats(contrast > kLeastContrast, labels, stats, middles);
+    std::vector<cv::Point2f> ink;
+    for (int y = 0; y < contrast.rows; ++y)
+        for (int x = 0; x < contrast.cols; ++x)
+        {
+            const int label = labels.at<int>(y, x);
+            if (label > 0 && stats.at<int>(label, cv::CC_STAT_AREA) >= 4
+                && std::max(stats.at<int>(label, cv::CC_STAT_WIDTH), stats.at<int>(label, cv::CC_STAT_HEIGHT)) <= kLetterSize)
+                ink.emplace_back(x - contrast.cols / 2.0f, y - contrast.rows / 2.0f);
+        }
+    left = static_cast<double>(ink.size()) / std::max(1, all);
+    if (ink.size() < 150)
+        return 0;
+
+    std::vector<float> rows(static_cast<size_t>(std::hypot(contrast.cols, contrast.rows)) + 4);
+    std::vector<double> scores;
+    double best = 0, bestScore = -1;
+    for (int angle = -90; angle < 90; angle += 2)
+    {
+        scores.push_back(rowContrast(ink, angle, rows));
+        if (scores.back() > bestScore)
+        {
+            bestScore = scores.back();
+            best      = angle;
+        }
+    }
+    for (double angle = best - 1.5, middle = best; angle <= middle + 1.5; angle += 0.5)
+    {
+        const double score = rowContrast(ink, angle, rows);
+        if (score > bestScore)
+        {
+            bestScore = score;
+            best      = angle;
+        }
+    }
+    std::nth_element(scores.begin(), scores.begin() + scores.size() / 2, scores.end());
+    strength = bestScore / std::max(1.0, scores[scores.size() / 2]);
+    return best;
+}
+
+cv::Point2d turnedAbout(const cv::Point2d &p, double angle)
+{
+    const double s = std::sin(angle * CV_PI / 180), c = std::cos(angle * CV_PI / 180);
+    return {p.x * c - p.y * s, p.x * s + p.y * c};
 }
 } // namespace
 
@@ -195,12 +307,13 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
     // hollows out large letters. So the plain picture is read as well, at the
     // same time, for the text in pictures. And once more by the brightest
     // colour of each pixel: in grey, red text on a dark photo is dark as well.
-    cv::Mat plain, bright;
+    cv::Mat plain, bright, plainGray;
     if (region.channels() == 1)
-        plain = region;
+        plain = plainGray = region;
     else
     {
         cv::cvtColor(region, plain, cv::COLOR_BGR2GRAY);
+        plainGray = plain;
         cv::Mat channel;
         cv::extractChannel(region, bright, 0);
         for (int i = 1; i < 3; ++i)
@@ -231,6 +344,7 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
         combine(out.words, plainWords);
     if (brightRead.valid() && brightRead.get())
         combine(out.words, brightWords);
+    readTurned(plainGray, area, out.words);
     if (!ok && out.words.empty())
     {
         out.errorText = "recognition failed";
@@ -248,6 +362,128 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
     out.language = languages_;
     out.ok       = true;
     return out;
+}
+
+void OcrEngine::readTurned(const cv::Mat &gray, const cv::Rect &area, std::vector<OcrWord> &words)
+{
+    if (!plainApi_ || !brightApi_)
+        return;
+    std::vector<cv::Rect> known;
+    for (const OcrWord &word : words)
+        if (isSure(word))
+            known.push_back(boxOf(word) - area.tl());
+    double strength = 0, left = 0;
+    const double lines = lineAngle(gray, known, strength, left);
+    g_debug("lines at %.1f degrees, %.2f, %.2f left of %zu", lines, strength, left, known.size());
+    if (strength < kLeastLines)
+        return;
+    // Level lines are upside down only where many of them could not be read
+    if (std::abs(lines) < kLevel && (left < kMuchUnread || strength < kClearLines))
+        return;
+
+    // Turned back to level, with all of it still in the picture
+    const double scale = std::min(1.0, kMaxTurnedSide / std::hypot(gray.cols, gray.rows));
+    cv::Mat turn = cv::getRotationMatrix2D(cv::Point2f(gray.cols / 2.0f, gray.rows / 2.0f), lines, scale);
+    const double s = std::abs(turn.at<double>(0, 1)), c = std::abs(turn.at<double>(0, 0));
+    const cv::Size size(static_cast<int>(gray.rows * s + gray.cols * c), static_cast<int>(gray.rows * c + gray.cols * s));
+    turn.at<double>(0, 2) += (size.width - gray.cols) / 2.0;
+    turn.at<double>(1, 2) += (size.height - gray.rows) / 2.0;
+    cv::Mat level, half;
+    cv::warpAffine(gray, level, turn, size, cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::mean(gray));
+    cv::resize(level, half, cv::Size(), 0.5, 0.5, cv::INTER_AREA);
+
+    // Which way up it is shows in what can be read: a quick look both ways,
+    // which reads large letters best, and then a good one.
+    const cv::Rect whole(cv::Point(0, 0), size);
+    std::vector<OcrWord> asIs, upsideDown;
+    const bool isLevel = std::abs(lines) < kLevel; // was read as it is already
+    const auto readBothWays = [&](const cv::Mat &image) {
+        std::future<void> other;
+        if (!isLevel)
+            other = std::async(std::launch::async, [&]() { read(*plainApi_, image, tesseract::PSM_SPARSE_TEXT, whole, asIs); });
+        cv::Mat over;
+        cv::rotate(image, over, cv::ROTATE_180);
+        read(*brightApi_, over, tesseract::PSM_SPARSE_TEXT, whole, upsideDown);
+        if (other.valid())
+            other.get();
+    };
+    readBothWays(half);
+    level = preprocess(level);
+    const bool quick = sense(asIs) + sense(upsideDown) > 0;
+    if (!quick)
+    {
+        asIs.clear();
+        upsideDown.clear();
+        readBothWays(level);
+    }
+    const bool isOver = sense(upsideDown) > sense(asIs);
+    std::vector<OcrWord> turned = isOver ? upsideDown : asIs;
+    if (sense(turned) <= 0)
+        return;
+    if (quick)
+    {
+        if (isOver)
+            cv::rotate(level, level, cv::ROTATE_180);
+        std::vector<OcrWord> close;
+        if (read(*api_, level, tesseract::PSM_SPARSE_TEXT, whole, close))
+        {
+            combine(close, turned);
+            turned = std::move(close);
+        }
+    }
+    turned.erase(std::remove_if(turned.begin(), turned.end(), [](const OcrWord &word) {
+        return word.confidence < kTurnedSure || !isWord(word.text);
+    }), turned.end());
+
+    cv::Mat back;
+    cv::invertAffineTransform(turn, back);
+    double angle = isOver ? lines + 180 : lines;
+    if (angle > 180)
+        angle -= 360;
+    for (OcrWord &word : turned)
+    {
+        // Its middle, back in the image; the rest is as it was read
+        cv::Point2d middle(word.x + word.w / 2.0, word.y + word.h / 2.0);
+        if (isOver)
+            middle = cv::Point2d(size.width, size.height) - middle;
+        const cv::Mat_<double> at = back * (cv::Mat_<double>(3, 1) << middle.x, middle.y, 1.0);
+        const cv::Point2d inImage(at(0) + area.x, at(1) + area.y);
+        const cv::Point2d m = turnedAbout(inImage, -angle);
+        const double w = word.w / scale, h = word.h / scale;
+        word.angle  = angle;
+        word.turned = cv::Rect(cvRound(m.x - w / 2), cvRound(m.y - h / 2), cvRound(w), cvRound(h));
+        const cv::Rect around = cv::RotatedRect(inImage, cv::Size2f(w, h), static_cast<float>(angle)).boundingRect();
+        word.x = around.x;
+        word.y = around.y;
+        word.w = around.width;
+        word.h = around.height;
+    }
+
+    // What was read there as level text goes, unless it is as good
+    std::vector<OcrWord> kept, there;
+    for (const OcrWord &word : words)
+    {
+        const cv::Point2d m = turnedAbout({word.x + word.w / 2.0, word.y + word.h / 2.0}, -angle);
+        const bool covered  = std::any_of(turned.begin(), turned.end(), [&m](const OcrWord &other) {
+            const int margin = other.turned.height * 6 / 10;
+            return isSure(other) && m.x > other.turned.x - margin && m.x < other.turned.br().x + margin
+                   && m.y > other.turned.y - margin && m.y < other.turned.br().y + margin;
+        });
+        (covered ? there : kept).push_back(word);
+    }
+    if (sense(there) >= sense(turned))
+        return;
+    // The level text around it is nonsense seen from here
+    const size_t levelWords = kept.size();
+    for (const OcrWord &word : turned)
+    {
+        const bool taken = std::any_of(kept.begin(), kept.begin() + levelWords, [&word](const OcrWord &other) {
+            return (isSure(other) || other.confidence >= word.confidence) && (boxOf(word) & boxOf(other)).area() * 2 > std::min(boxOf(word).area(), boxOf(other).area());
+        });
+        if (!taken)
+            kept.push_back(word);
+    }
+    words = std::move(kept);
 }
 
 bool OcrEngine::read(tesseract::TessBaseAPI &api, const cv::Mat &image, int segMode,
@@ -277,6 +513,14 @@ bool OcrEngine::read(tesseract::TessBaseAPI &api, const cv::Mat &image, int segM
                 continue;
             int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
             if (!it->BoundingBox(level, &x1, &y1, &x2, &y2))
+                continue;
+            // Text on its side, which it can find by itself, is for readTurned()
+            tesseract::Orientation orientation;
+            tesseract::WritingDirection direction;
+            tesseract::TextlineOrder order;
+            float deskew = 0;
+            it->Orientation(&orientation, &direction, &order, &deskew);
+            if (orientation != tesseract::ORIENTATION_PAGE_UP)
                 continue;
             OcrWord word;
             word.text       = text.get();

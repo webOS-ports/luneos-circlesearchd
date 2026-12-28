@@ -506,9 +506,17 @@ void CircleSearchService::runOcr(Job &job)
 
     json words = json::array();
     for (const OcrWord &w : r.words)
-        words.push_back(json{{"text", w.text},
-                             {"confidence", w.confidence},
-                             {"box", {{"x", w.x}, {"y", w.y}, {"w", w.w}, {"h", w.h}}}});
+    {
+        json word{{"text", w.text},
+                  {"confidence", w.confidence},
+                  {"box", {{"x", w.x}, {"y", w.y}, {"w", w.w}, {"h", w.h}}}};
+        if (w.angle != 0)
+        {
+            word["angle"]  = w.angle;
+            word["turned"] = {{"x", w.turned.x}, {"y", w.turned.y}, {"w", w.turned.width}, {"h", w.turned.height}};
+        }
+        words.push_back(std::move(word));
+    }
 
     const json reply{{"returnValue", true},
                      {"text", r.text},

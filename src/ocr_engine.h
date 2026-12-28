@@ -25,6 +25,11 @@ struct OcrWord
     std::string text;
     float confidence; // 0..100, as Tesseract reports it
     int x, y, w, h;   // in the coordinates of the image that was handed in
+    // Text that is not level: how far it is turned clockwise, in degrees, and
+    // its box as it is with the image turned back about its top left corner.
+    // x, y, w and h are then of the level box around it.
+    double angle = 0;
+    cv::Rect turned;
 };
 
 struct OcrResult
@@ -65,6 +70,10 @@ private:
     // if it could not be read.
     static bool read(tesseract::TessBaseAPI &api, const cv::Mat &image, int segMode,
                      const cv::Rect &area, std::vector<OcrWord> &words);
+
+    // The text that is not level, of which words, which were read as if all of
+    // it was, have nothing or nonsense: replaces that.
+    void readTurned(const cv::Mat &gray, const cv::Rect &area, std::vector<OcrWord> &words);
 
     std::unique_ptr<tesseract::TessBaseAPI> api_;
     // These read alongside api_
