@@ -10,4 +10,13 @@
 #include <string>
 
 // language is a two-letter code. False also when there is no dictionary for it.
-bool knownWords(const std::string &text, const std::string &language);
+// dictionaries is where the .aff and .dic files are, with a slash at its end;
+// the tests have their own. The last few dictionaries used stay open: opening
+// one takes longer than looking words up in it.
+bool knownWords(const std::string &text, const std::string &language,
+                const std::string &dictionaries = "/usr/share/hunspell/");
+
+// Whether any dictionaries are open, and to close them: they are megabytes
+// each, and of no use once nothing has been asked for a while.
+bool dictionariesOpen();
+void closeDictionaries();

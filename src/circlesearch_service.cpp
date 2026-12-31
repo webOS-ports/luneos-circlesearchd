@@ -6,13 +6,18 @@
 #include "base64.h"
 #include "image_search.h"
 #include "known_words.h"
+#include "payload.h"
 #include "text_search.h"
 #include "translate_client.h"
 #include "vision_client.h"
 
+#include <chrono>
 #include <cstdio>
 
+#include <malloc.h>
+
 #include <glib.h>
+
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
 
@@ -22,6 +27,10 @@ namespace
 {
 // How long the image search page is left for the browser to read
 constexpr guint kPageSeconds = 60;
+// How long after the last request the reading engines that are only needed
+// while reading, and the spelling dictionaries, are kept: someone who circles
+// one thing often circles another
+constexpr int kIdleSeconds = 60;
 
 std::string errorReply(const char *text)
 {
@@ -35,7 +44,8 @@ cv::Rect parseRect(const json &j)
     if (!j.contains("rect") || !j["rect"].is_object())
         return cv::Rect();
     const json &r = j["rect"];
-    return cv::Rect(r.value("x", 0), r.value("y", 0), r.value("w", 0), r.value("h", 0));
+    return cv::Rect(payload::number(r, "x"), payload::number(r, "y"), payload::number(r, "w"),
+                    payload::number(r, "h"));
 }
 
 std::string translateReply(const TranslateResult &r)
@@ -199,8 +209,8 @@ bool CircleSearchService::fillImageJob(LSHandle *sh, LSMessage *msg, const json 
     job.kind = kind;
     job.roi  = parseRect(j);
 
-    const std::string inlineImage = j.value("image", "");
-    const std::string path        = j.value("path", "");
+    const std::string inlineImage = payload::text(j, "image");
+    const std::string path        = payload::text(j, "path");
     if (!inlineImage.empty())
     {
         if (!b64::decode(inlineImage, job.imageBytes) || job.imageBytes.empty())
@@ -216,7 +226,7 @@ bool CircleSearchService::fillImageJob(LSHandle *sh, LSMessage *msg, const json 
     else if (!path.empty())
     {
         job.imagePath   = path;
-        job.deleteAfter = j.value("deleteAfter", false);
+        job.deleteAfter = payload::flag(j, "deleteAfter");
     }
     else
     {
@@ -230,26 +240,20 @@ bool CircleSearchService::fillImageJob(LSHandle *sh, LSMessage *msg, const json 
     return true;
 }
 
-// Parse a payload, reply "invalid JSON" and return false on failure.
+// Parse a payload, reply and return false if it is not a JSON object.
 namespace
 {
 bool parsePayload(LSHandle *sh, LSMessage *msg, json &out)
 {
-    const char *payload = LSMessageGetPayload(msg);
-    try
-    {
-        out = payload ? json::parse(payload) : json::object();
-    }
-    catch (const std::exception &)
-    {
-        LSError err;
-        LSErrorInit(&err);
-        const std::string reply = errorReply("invalid JSON");
-        LSMessageReply(sh, msg, reply.c_str(), &err);
-        LSErrorFree(&err);
-        return false;
-    }
-    return true;
+    if (payload::parse(LSMessageGetPayload(msg), out))
+        return true;
+
+    LSError err;
+    LSErrorInit(&err);
+    const std::string reply = errorReply(out.is_discarded() ? "invalid JSON" : "the payload must be a JSON object");
+    LSMessageReply(sh, msg, reply.c_str(), &err);
+    LSErrorFree(&err);
+    return false;
 }
 } // namespace
 
@@ -264,7 +268,7 @@ bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ct
     Job job;
     if (!fillImageJob(sh, msg, j, JobKind::Ocr, job))
         return true;
-    job.languages = j.value("languages", "");
+    job.languages = payload::text(j, "languages");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -301,8 +305,8 @@ bool CircleSearchService::cbImageSearch(LSHandle *sh, LSMessage *msg, void *ctx)
     Job job;
     if (!fillImageJob(sh, msg, j, JobKind::ImageSearch, job))
         return true;
-    job.engine = j.value("engine", "");
-    job.text   = j.value("terms", "");
+    job.engine = payload::text(j, "engine");
+    job.text   = payload::text(j, "terms");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -320,8 +324,8 @@ bool CircleSearchService::cbKnownWords(LSHandle *sh, LSMessage *msg, void *ctx)
 
     Job job;
     job.kind   = JobKind::KnownWords;
-    job.text   = j.value("text", "");
-    job.target = j.value("language", "");
+    job.text   = payload::text(j, "text");
+    job.target = payload::text(j, "language");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -339,7 +343,7 @@ bool CircleSearchService::cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx
 
     Job job;
     job.kind      = JobKind::DiscardFrame;
-    job.imagePath = j.value("path", "");
+    job.imagePath = payload::text(j, "path");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -351,23 +355,11 @@ bool CircleSearchService::cbTranslate(LSHandle *sh, LSMessage *msg, void *ctx)
 {
     auto *self = static_cast<CircleSearchService *>(ctx);
 
-    const char *payload = LSMessageGetPayload(msg);
     json j;
-    try
-    {
-        j = payload ? json::parse(payload) : json::object();
-    }
-    catch (const std::exception &)
-    {
-        LSError err;
-        LSErrorInit(&err);
-        const std::string reply = errorReply("invalid JSON");
-        LSMessageReply(sh, msg, reply.c_str(), &err);
-        LSErrorFree(&err);
+    if (!parsePayload(sh, msg, j))
         return true;
-    }
 
-    const std::string text = j.value("text", "");
+    const std::string text = payload::text(j, "text");
     if (text.empty())
     {
         LSError err;
@@ -381,8 +373,8 @@ bool CircleSearchService::cbTranslate(LSHandle *sh, LSMessage *msg, void *ctx)
     Job job;
     job.kind   = JobKind::Translate;
     job.text   = text;
-    job.source = j.value("source", "auto");
-    job.target = j.value("target", "en");
+    job.source = payload::text(j, "source", "auto");
+    job.target = payload::text(j, "target", "en");
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -404,18 +396,10 @@ bool CircleSearchService::cbTranslated(LSHandle *sh, LSMessage *msg, void *ctx)
         return true;
 
     TranslateResult r;
-    std::string id;
-    try
-    {
-        id               = j.value("id", "");
-        r.errorText      = j.value("errorText", "");
-        r.translatedText = j.value("translatedText", "");
-        r.detectedSource = j.value("detectedSource", "");
-    }
-    catch (const std::exception &)
-    {
-        r.errorText = "bad answer from the translator";
-    }
+    const std::string id = payload::text(j, "id");
+    r.errorText          = payload::text(j, "errorText");
+    r.translatedText     = payload::text(j, "translatedText");
+    r.detectedSource     = payload::text(j, "detectedSource");
     if (r.errorText.empty() && r.translatedText.empty())
         r.errorText = "There is no translation for that.";
     r.ok = r.errorText.empty();
@@ -442,35 +426,69 @@ void CircleSearchService::workerLoop()
         Job job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait(lock, [this] { return !running_ || !queue_.empty(); });
+            const auto wanted = [this] { return !running_ || !queue_.empty(); };
+            // Only while there is something to let go of: no waking up for
+            // nothing otherwise.
+            if (!ocr_.warm() && !dictionariesOpen())
+                cv_.wait(lock, wanted);
+            else if (!cv_.wait_for(lock, std::chrono::seconds(kIdleSeconds), wanted))
+            {
+                lock.unlock();
+                closeDictionaries();
+                ocr_.trim();
+                malloc_trim(0); // or the allocator keeps most of it
+                continue;
+            }
             if (!running_ && queue_.empty())
                 return;
             job = std::move(queue_.front());
             queue_.pop_front();
         }
 
-        switch (job.kind)
+        // Nothing catches on this thread but this: OpenCV, Tesseract and JSON
+        // all throw, and an exception that gets out ends the service. The
+        // caller is told, once.
+        try
         {
-        case JobKind::Ocr:
-            runOcr(job);
-            break;
-        case JobKind::Translate:
-            runTranslate(job);
-            break;
-        case JobKind::VisualSearch:
-            runVisualSearch(job);
-            break;
-        case JobKind::ImageSearch:
-            runImageSearch(job);
-            break;
-        case JobKind::KnownWords:
-            replyOnMainLoop(job.msg, json{{"returnValue", true},
-                                          {"known", knownWords(job.text, job.target)}}.dump());
-            break;
-        case JobKind::DiscardFrame:
-            runDiscard(job);
-            break;
+            run(job);
         }
+        catch (const std::exception &e)
+        {
+            g_warning("request failed: %s", e.what());
+            if (job.msg)
+                answer(job, errorReply("the request could not be handled"));
+        }
+        catch (...)
+        {
+            g_warning("request failed");
+            if (job.msg)
+                answer(job, errorReply("the request could not be handled"));
+        }
+    }
+}
+
+void CircleSearchService::run(Job &job)
+{
+    switch (job.kind)
+    {
+    case JobKind::Ocr:
+        runOcr(job);
+        break;
+    case JobKind::Translate:
+        runTranslate(job);
+        break;
+    case JobKind::VisualSearch:
+        runVisualSearch(job);
+        break;
+    case JobKind::ImageSearch:
+        runImageSearch(job);
+        break;
+    case JobKind::KnownWords:
+        answer(job, json{{"returnValue", true}, {"known", knownWords(job.text, job.target)}}.dump());
+        break;
+    case JobKind::DiscardFrame:
+        runDiscard(job);
+        break;
     }
 }
 
@@ -478,12 +496,12 @@ void CircleSearchService::runOcr(Job &job)
 {
     if (!ocr_.ready())
     {
-        replyOnMainLoop(job.msg, errorReply("OCR engine unavailable (traineddata missing)"));
+        answer(job, errorReply("OCR engine unavailable (traineddata missing)"));
         return;
     }
     if (!job.languages.empty() && job.languages != ocr_.languages())
     {
-        replyOnMainLoop(job.msg,
+        answer(job,
                         errorReply("requested language set is not loaded; configure "
                                    "CIRCLESEARCH_LANGUAGES and restart"));
         return;
@@ -493,14 +511,14 @@ void CircleSearchService::runOcr(Job &job)
     std::string loadErr;
     if (!loadJobImage(job, image, loadErr))
     {
-        replyOnMainLoop(job.msg, errorReply(loadErr.c_str()));
+        answer(job, errorReply(loadErr.c_str()));
         return;
     }
 
     const OcrResult r = ocr_.recognise(image, job.roi);
     if (!r.ok)
     {
-        replyOnMainLoop(job.msg, errorReply(r.errorText.c_str()));
+        answer(job, errorReply(r.errorText.c_str()));
         return;
     }
 
@@ -522,14 +540,15 @@ void CircleSearchService::runOcr(Job &job)
                      {"text", r.text},
                      {"language", r.language},
                      {"words", words}};
-    replyOnMainLoop(job.msg, reply.dump());
+    // Tesseract's text is not always UTF-8, which dump() would throw at
+    answer(job, reply.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void CircleSearchService::runTranslate(Job &job)
 {
     const TranslateConfig cfg = loadTranslateConfig(configPath_);
     const TranslateResult r   = translateText(cfg, job.text, job.source, job.target);
-    replyOnMainLoop(job.msg, translateReply(r));
+    answer(job, translateReply(r));
 }
 
 bool CircleSearchService::loadJobImage(Job &job, cv::Mat &out, std::string &errorText)
@@ -559,7 +578,7 @@ bool CircleSearchService::encodeRegion(Job &job, std::vector<uint8_t> &jpeg)
     std::string loadErr;
     if (!loadJobImage(job, image, loadErr))
     {
-        replyOnMainLoop(job.msg, errorReply(loadErr.c_str()));
+        answer(job, errorReply(loadErr.c_str()));
         return false;
     }
 
@@ -569,7 +588,7 @@ bool CircleSearchService::encodeRegion(Job &job, std::vector<uint8_t> &jpeg)
         area &= job.roi;
     if (area.width <= 0 || area.height <= 0)
     {
-        replyOnMainLoop(job.msg, errorReply("region is outside the image"));
+        answer(job, errorReply("region is outside the image"));
         return false;
     }
     const cv::Mat region = image(area);
@@ -577,7 +596,7 @@ bool CircleSearchService::encodeRegion(Job &job, std::vector<uint8_t> &jpeg)
     const std::vector<int> params{cv::IMWRITE_JPEG_QUALITY, 85};
     if (!cv::imencode(".jpg", region, jpeg, params) || jpeg.empty())
     {
-        replyOnMainLoop(job.msg, errorReply("could not encode region"));
+        answer(job, errorReply("could not encode region"));
         return false;
     }
     return true;
@@ -588,7 +607,7 @@ void CircleSearchService::runVisualSearch(Job &job)
     const VisionConfig cfg = loadVisionConfig(visionConfigPath_);
     if (!cfg.configured)
     {
-        replyOnMainLoop(job.msg, errorReply("visual search backend not configured"));
+        answer(job, errorReply("visual search backend not configured"));
         return;
     }
 
@@ -599,7 +618,7 @@ void CircleSearchService::runVisualSearch(Job &job)
     const VisionResult r = identifyImage(cfg, jpeg);
     if (!r.ok)
     {
-        replyOnMainLoop(job.msg, errorReply(r.errorText.c_str()));
+        answer(job, errorReply(r.errorText.c_str()));
         return;
     }
 
@@ -618,7 +637,7 @@ void CircleSearchService::runVisualSearch(Job &job)
                      {"entities", entities},
                      {"similarImages", similar},
                      {"pages", pages}};
-    replyOnMainLoop(job.msg, reply.dump());
+    answer(job, reply.dump());
 }
 
 void CircleSearchService::runImageSearch(Job &job)
@@ -630,25 +649,26 @@ void CircleSearchService::runImageSearch(Job &job)
     const ImageSearchResult r = startImageSearch(job.engine, jpeg, job.text);
     if (!r.ok)
     {
-        replyOnMainLoop(job.msg, errorReply(r.errorText.c_str()));
+        answer(job, errorReply(r.errorText.c_str()));
         return;
     }
     const std::string reply = json{{"returnValue", true}, {"url", r.url}}.dump();
     if (!r.isPage)
     {
-        replyOnMainLoop(job.msg, reply);
+        answer(job, reply);
         return;
     }
 
     // Time for the browser to start and read it, then it goes.
+    // Only this page: by then the next search may have written its own.
     GSource *timer = g_timeout_source_new_seconds(kPageSeconds);
     g_source_set_callback(
         timer,
-        [](gpointer) -> gboolean {
-            removeImageSearchPage();
+        [](gpointer page) -> gboolean {
+            removeImageSearchPage(GPOINTER_TO_UINT(page));
             return G_SOURCE_REMOVE;
         },
-        nullptr, nullptr);
+        GUINT_TO_POINTER(r.page), nullptr);
     if (pageTimer_)
     {
         g_source_destroy(pageTimer_);
@@ -656,7 +676,7 @@ void CircleSearchService::runImageSearch(Job &job)
     }
     pageTimer_ = timer;
     g_source_attach(timer, context_);
-    replyOnMainLoop(job.msg, reply);
+    answer(job, reply);
 }
 
 void CircleSearchService::runDiscard(Job &job)
@@ -670,7 +690,13 @@ void CircleSearchService::runDiscard(Job &job)
     if (safe && std::remove(p.c_str()) != 0)
         g_warning("discardFrame: could not remove %s", p.c_str());
 
-    replyOnMainLoop(job.msg, json{{"returnValue", true}}.dump());
+    answer(job, json{{"returnValue", true}}.dump());
+}
+
+void CircleSearchService::answer(Job &job, const std::string &payload)
+{
+    replyOnMainLoop(job.msg, payload);
+    job.msg = nullptr;
 }
 
 void CircleSearchService::replyOnMainLoop(LSMessage *msg, const std::string &payload)

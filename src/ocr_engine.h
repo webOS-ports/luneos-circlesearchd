@@ -32,6 +32,10 @@ struct OcrWord
     cv::Rect turned;
 };
 
+// The words as one text: a space between two on a line, a new line otherwise.
+// Words that are not level are put on lines by how they are when turned back.
+std::string textOf(const std::vector<OcrWord> &words);
+
 struct OcrResult
 {
     bool ok = false;
@@ -56,6 +60,14 @@ public:
     bool init(const std::string &dataDir, const std::string &languages);
 
     bool ready() const { return api_ != nullptr; }
+
+    // Reading takes two more engines than the one init() opens, about 38 MB
+    // on a phone. They are opened by the first recognise() that needs them,
+    // which takes that one about a third of a second longer.
+    // warm() says that there are any, and trim() lets them go again, for when
+    // nothing has been read for a while. Same thread as recognise().
+    bool warm() const { return plainApi_ != nullptr || brightApi_ != nullptr; }
+    void trim();
     const std::string &languages() const { return languages_; }
 
     // Recognise text in a decoded BGR image. If roi is non-empty it is clamped
@@ -75,8 +87,11 @@ private:
     // it was, have nothing or nonsense: replaces that.
     void readTurned(const cv::Mat &gray, const cv::Rect &area, std::vector<OcrWord> &words);
 
+    // The engine in mine, opened if it is not yet. Null if that fails.
+    tesseract::TessBaseAPI *alongside(std::unique_ptr<tesseract::TessBaseAPI> &mine);
+
     std::unique_ptr<tesseract::TessBaseAPI> api_;
-    // These read alongside api_
+    // These read alongside api_, and are only there while warm()
     std::unique_ptr<tesseract::TessBaseAPI> plainApi_;
     std::unique_ptr<tesseract::TessBaseAPI> brightApi_;
     std::string dataDir_;

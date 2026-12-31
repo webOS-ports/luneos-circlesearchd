@@ -37,6 +37,18 @@ Methods: `getStatus`, `recognizeText`, `translate`, `translated`, `imageSearch`,
 `visualSearch`, `discardFrame`. See the project spec in the
 `circlesearch/` workspace.
 
+Reading takes three Tesseract engines. One is open from the start; the other
+two are opened by the first `recognizeText` that needs them and closed again,
+with the spelling dictionaries `knownWords` opened, a minute after the last
+request.
+
+A payload that is not a JSON object is refused, and a field of the wrong type
+counts as not given. A request that fails inside is answered with an error and
+logged; it does not end the service.
+
+Unit tests are in `tests/`, built with `-DBUILD_TESTING=ON` and run on a
+device: see `tests/README.md`.
+
 Copyright and License Information
 ---------------------------------
 Licensed under GPL-2.0-only.

@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <fcntl.h>
+#include <mutex>
 #include <unistd.h>
 
 using nlohmann::json;
@@ -19,6 +20,12 @@ namespace
 // not outlive a reboot.
 constexpr const char *kPagePath = "/tmp/circlesearch-image.html";
 constexpr long kTimeoutSeconds  = 20;
+
+// Pages are written on the worker thread and removed by a timer on the main
+// loop. The number of the page that is there, 0 for none.
+std::mutex pageMutex;
+unsigned pageNumber = 0;
+unsigned pagesWritten = 0;
 
 // Leaves nothing that means something in an address or in HTML.
 std::string percentEncoded(const std::string &text)
@@ -182,15 +189,36 @@ ImageSearchResult startImageSearch(const std::string &engineId, const std::vecto
         return uploadToYandex(*engine, jpeg);
 
     ImageSearchResult out;
-    out.ok = out.isPage = writePage(formPage(*engine, jpeg, terms));
+    const std::string page = formPage(*engine, jpeg, terms);
+    const std::lock_guard<std::mutex> lock(pageMutex);
+    out.ok = out.isPage = writePage(page);
     if (out.ok)
-        out.url = std::string("file://") + kPagePath;
+    {
+        if (++pagesWritten == 0) // 0 is no page
+            ++pagesWritten;
+        out.page = pageNumber = pagesWritten;
+        out.url  = std::string("file://") + kPagePath;
+    }
     else
+    {
+        pageNumber    = 0; // writePage() took the old one away
         out.errorText = "Could not prepare the image search.";
+    }
     return out;
+}
+
+void removeImageSearchPage(unsigned page)
+{
+    const std::lock_guard<std::mutex> lock(pageMutex);
+    if (page == 0 || page != pageNumber)
+        return;
+    unlink(kPagePath);
+    pageNumber = 0;
 }
 
 void removeImageSearchPage()
 {
+    const std::lock_guard<std::mutex> lock(pageMutex);
     unlink(kPagePath);
+    pageNumber = 0;
 }

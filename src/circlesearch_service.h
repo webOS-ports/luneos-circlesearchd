@@ -108,12 +108,16 @@ private:
     void runVisualSearch(Job &job);
     void runImageSearch(Job &job);
     void runDiscard(Job &job);
+    // One request, whatever it is. May throw: workerLoop() catches.
+    void run(Job &job);
     // The job's region of its image as a JPEG; replies and returns false on failure.
     bool encodeRegion(Job &job, std::vector<uint8_t> &jpeg);
     // Decode job.imageBytes / read job.imagePath (honouring deleteAfter) into out.
     bool loadJobImage(Job &job, cv::Mat &out, std::string &errorText);
     // Reply to a held call message on the main loop, then release it.
     void replyOnMainLoop(LSMessage *msg, const std::string &payload);
+    // The same for a job, which then has no message left to answer.
+    void answer(Job &job, const std::string &payload);
 
     LSHandle *handle_;
     std::string tessDir_;

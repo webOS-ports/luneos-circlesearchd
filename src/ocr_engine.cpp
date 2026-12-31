@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <future>
 
+#include <malloc.h>
+
 #include <glib.h>
 #include <opencv2/imgproc.hpp>
 #include <tesseract/baseapi.h>
@@ -229,9 +231,50 @@ bool OcrEngine::init(const std::string &dataDir, const std::string &languages)
                   languages_.c_str(), dataDir_.c_str());
         return false;
     }
-    plainApi_  = open(dataDir_, languages_);
-    brightApi_ = open(dataDir_, languages_);
     return true;
+}
+
+tesseract::TessBaseAPI *OcrEngine::alongside(std::unique_ptr<tesseract::TessBaseAPI> &mine)
+{
+    if (!mine)
+        mine = open(dataDir_, languages_);
+    return mine.get();
+}
+
+void OcrEngine::trim()
+{
+    if (!warm())
+        return;
+    for (auto *engine : {&plainApi_, &brightApi_})
+        if (*engine)
+        {
+            (*engine)->End();
+            engine->reset();
+        }
+    // Or the allocator keeps most of it for the next time
+    malloc_trim(0);
+}
+
+std::string textOf(const std::vector<OcrWord> &words)
+{
+    std::string text;
+    const OcrWord *before = nullptr;
+    for (const OcrWord &word : words)
+    {
+        if (before)
+        {
+            // Two that are turned alike are compared as they are turned back,
+            // where their line is level; one that is turned and one that is
+            // not, or not alike, are not on one line.
+            const bool alike = word.angle == before->angle;
+            const cv::Rect a = before->angle != 0 ? before->turned : boxOf(*before);
+            const cv::Rect b = word.angle != 0 ? word.turned : boxOf(word);
+            text += alike && b.x > a.x && b.y < a.y + a.height ? ' ' : '\n';
+        }
+        text += word.text;
+        before = &word;
+    }
+    return text;
 }
 
 cv::Mat OcrEngine::preprocess(const cv::Mat &bgr)
@@ -323,17 +366,22 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
         }
     }
     std::vector<OcrWord> plainWords, brightWords;
-    const auto readAlongside = [&area](tesseract::TessBaseAPI *api, cv::Mat &image, std::vector<OcrWord> &words) {
-        if (!api || image.empty())
+    // The engines are opened here, one after the other, and not each by the
+    // thread that reads with it: opening two at once is not known to be safe.
+    const auto readAlongside = [this, &area](std::unique_ptr<tesseract::TessBaseAPI> &engine, cv::Mat &image,
+                                             std::vector<OcrWord> &words) {
+        tesseract::TessBaseAPI *api = image.empty() ? nullptr : alongside(engine);
+        if (!api)
             return std::future<bool>();
-        if (image.rows >= kPhotoHalfFrom)
+        // Not a region one pixel wide: half of that is no picture at all
+        if (image.rows >= kPhotoHalfFrom && image.cols >= 2)
             cv::resize(image, image, cv::Size(), 0.5, 0.5, cv::INTER_AREA);
         return std::async(std::launch::async, [api, &image, &area, &words]() {
             return read(*api, image, tesseract::PSM_SPARSE_TEXT, area, words);
         });
     };
-    std::future<bool> plainRead  = readAlongside(plainApi_.get(), plain, plainWords);
-    std::future<bool> brightRead = readAlongside(brightApi_.get(), bright, brightWords);
+    std::future<bool> plainRead  = readAlongside(plainApi_, plain, plainWords);
+    std::future<bool> brightRead = readAlongside(brightApi_, bright, brightWords);
 
     // A region is a closer look at a line or a label, often in a frame, which
     // page layout analysis takes for a picture.
@@ -351,14 +399,7 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
         return out;
     }
 
-    const OcrWord *before = nullptr;
-    for (const OcrWord &word : out.words)
-    {
-        if (before)
-            out.text += word.x > before->x && word.y < before->y + before->h ? ' ' : '\n';
-        out.text += word.text;
-        before = &word;
-    }
+    out.text     = textOf(out.words);
     out.language = languages_;
     out.ok       = true;
     return out;
@@ -366,8 +407,6 @@ OcrResult OcrEngine::recognise(const cv::Mat &bgr, const cv::Rect &roi)
 
 void OcrEngine::readTurned(const cv::Mat &gray, const cv::Rect &area, std::vector<OcrWord> &words)
 {
-    if (!plainApi_ || !brightApi_)
-        return;
     std::vector<cv::Rect> known;
     for (const OcrWord &word : words)
         if (isSure(word))
@@ -379,6 +418,10 @@ void OcrEngine::readTurned(const cv::Mat &gray, const cv::Rect &area, std::vecto
         return;
     // Level lines are upside down only where many of them could not be read
     if (std::abs(lines) < kLevel && (left < kMuchUnread || strength < kClearLines))
+        return;
+
+    // A grey picture was read by one engine only so far, and this takes both
+    if (!alongside(plainApi_) || !alongside(brightApi_))
         return;
 
     // Turned back to level, with all of it still in the picture

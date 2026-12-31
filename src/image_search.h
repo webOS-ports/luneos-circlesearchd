@@ -40,6 +40,7 @@ struct ImageSearchResult
     std::string errorText;
     std::string url;
     bool isPage = false; // url is our own page: see removeImageSearchPage()
+    unsigned page = 0;   // which one, if so
 };
 
 // May block on the network - run off the main loop. An unknown engine id is
@@ -48,5 +49,9 @@ struct ImageSearchResult
 ImageSearchResult startImageSearch(const std::string &engineId, const std::vector<uint8_t> &jpeg,
                                    const std::string &terms);
 
-// To be called once the browser has had time to read the page.
+// To be called once the browser has had time to read the page, with the page
+// of the result: a later search writes its own page in the same place, and
+// that one is then left alone.
+void removeImageSearchPage(unsigned page);
+// Whatever page there is, for when the service stops.
 void removeImageSearchPage();
