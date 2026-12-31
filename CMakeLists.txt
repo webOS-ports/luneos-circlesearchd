@@ -64,3 +64,10 @@ webos_build_daemon()
 webos_build_system_bus_files()
 
 install(DIRECTORY translate-app/ DESTINATION ${WEBOS_INSTALL_WEBOS_APPLICATIONSDIR}/org.webosports.circlesearch.translate)
+
+# Unit tests, off unless asked for. See tests/README.md.
+option(BUILD_TESTING "Build the luneos-circlesearchd unit tests" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
