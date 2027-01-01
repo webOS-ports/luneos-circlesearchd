@@ -2,6 +2,7 @@
     "circlesearch.operation": [
         "com.webos.service.circlesearch/getStatus",
         "com.webos.service.circlesearch/recognizeText",
+        "com.webos.service.circlesearch/readCodes",
         "com.webos.service.circlesearch/translate",
         "com.webos.service.circlesearch/visualSearch",
         "com.webos.service.circlesearch/imageSearch",

@@ -10,6 +10,8 @@
 //   getStatus      -> what the service can do right now (OCR ready? languages?
 //                     translate configured? vision configured?). Subscribable.
 //   recognizeText  -> run OCR on a circled crop, return text + per-word boxes.
+//   readCodes      -> the QR codes in a capture, or in a crop of it: what is in
+//                     them, and where they are.
 //   translate      -> translate text via the configured backend, or without one
 //                     via Google in the browser engine (browser_translator.h).
 //   translated     -> the web app that does so, with its answer.
@@ -56,6 +58,7 @@ private:
     enum class JobKind
     {
         Ocr,
+        Codes,
         Translate,
         VisualSearch,
         ImageSearch,
@@ -85,6 +88,7 @@ private:
     // LS2 entry points
     static bool cbGetStatus(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ctx);
+    static bool cbReadCodes(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbTranslate(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbTranslated(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbVisualSearch(LSHandle *sh, LSMessage *msg, void *ctx);
@@ -92,7 +96,7 @@ private:
     static bool cbKnownWords(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool cbDiscardFrame(LSHandle *sh, LSMessage *msg, void *ctx);
 
-    // Shared by recognizeText, visualSearch and imageSearch: build a Job that takes either an
+    // Shared by recognizeText, readCodes, visualSearch and imageSearch: build a Job that takes either an
     // inline base64 image or a file path, with the common validation/error replies.
     // Returns false (and replies) when neither was given; on success sets kind.
     static bool fillImageJob(LSHandle *sh, LSMessage *msg, const nlohmann::json &j, JobKind kind,
@@ -104,6 +108,7 @@ private:
     void workerLoop();
     void enqueue(Job &&job);
     void runOcr(Job &job);
+    void runCodes(Job &job);
     void runTranslate(Job &job);
     void runVisualSearch(Job &job);
     void runImageSearch(Job &job);

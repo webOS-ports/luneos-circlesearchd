@@ -8,6 +8,7 @@ reading model, OpenCV and hunspell are.
 | --- | --- |
 | `unit/test_payload.cpp` | Reading what a caller sent never throws, whatever was sent. |
 | `unit/test_ocr_engine.cpp` | Level and turned text is read line by line; a region of any shape is read without throwing; the two extra engines come and go. |
+| `unit/test_code_reader.cpp` | QR codes are found on a screen and in a region, small and light on dark ones too; text is none. |
 | `unit/test_known_words.cpp` | `knownWords` against dictionaries written for the test, one of them in Latin-1. |
 | `unit/test_image_search.cpp` | The page that uploads a picture: what is in it, that search words cannot break out of it, and that one search's timer leaves the next search's page alone. |
 

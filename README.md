@@ -32,7 +32,10 @@ a results page. For Google Lens, Bing and SauceNAO that is a local page which
 makes the browser upload the picture; Yandex is sent it by the service and gives
 it a public address. `getStatus` lists the engines, for pictures and for text.
 
-Methods: `getStatus`, `recognizeText`, `translate`, `translated`, `imageSearch`,
+`readCodes` finds the QR codes in a capture, or in a part of it, and returns
+what is in them and where they are. ZBar reads them on the device.
+
+Methods: `getStatus`, `recognizeText`, `readCodes`, `translate`, `translated`, `imageSearch`,
 `knownWords` (whether a text is made of words of one language),
 `visualSearch`, `discardFrame`. See the project spec in the
 `circlesearch/` workspace.
