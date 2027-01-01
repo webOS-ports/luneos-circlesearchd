@@ -28,7 +28,7 @@ it. It is an app because Google turned the same request down (429) when curl
 made it on the device. Without the app and the file, translation stays off.
 
 `imageSearch` cuts the selected part out of the frame and returns the address of
-a results page. For Google Lens, Bing and SauceNAO that is a local page which
+a results page. For Google Lens and SauceNAO that is a local page which
 makes the browser upload the picture; Yandex is sent it by the service and gives
 it a public address. `getStatus` lists the engines, for pictures and for text.
 

@@ -109,13 +109,13 @@ TEST_F(ImageSearch, ThePageGoesWhenItsTimeIsUp)
 TEST_F(ImageSearch, AnEarlierSearchDoesNotRemoveALaterPage)
 {
     const ImageSearchResult first  = startImageSearch("google", kJpeg, "");
-    const ImageSearchResult second = startImageSearch("bing", kJpeg, "");
+    const ImageSearchResult second = startImageSearch("saucenao", kJpeg, "");
     ASSERT_TRUE(first.ok && second.ok);
     EXPECT_NE(first.page, second.page);
 
     removeImageSearchPage(first.page);
     ASSERT_TRUE(pageIsThere());
-    EXPECT_NE(pageText().find("bing.com"), std::string::npos);
+    EXPECT_NE(pageText().find("saucenao.com"), std::string::npos);
 
     removeImageSearchPage(0); // no page at all
     EXPECT_TRUE(pageIsThere());

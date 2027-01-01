@@ -47,7 +47,6 @@ std::string percentEncoded(const std::string &text)
 // uploaded the picture.
 std::string formPage(const ImageSearchEngine &engine, const std::vector<uint8_t> &jpeg, const std::string &terms)
 {
-    const bool asFile = engine.upload == ImageSearchEngine::Upload::File;
     std::string page =
         "<!DOCTYPE html>\n<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
         "<title>Image Search</title>\n<body style=\"font-family:sans-serif\"><p id=\"state\">Searching\xE2\x80\xA6</p>\n"
@@ -55,20 +54,15 @@ std::string formPage(const ImageSearchEngine &engine, const std::vector<uint8_t>
     page += engine.action; // from the table below, nothing in it to escape
     if (engine.terms && !terms.empty())
         page += engine.terms + percentEncoded(terms);
-    page += "\"><input id=\"image\" hidden type=\"";
-    page += asFile ? "file" : "text";
-    page += "\" name=\"";
+    page += "\"><input id=\"image\" hidden type=\"file\" name=\"";
     page += engine.field;
-    page += "\"></form>\n<script>\nvar data = \"" + b64::encode(jpeg) + "\";\ntry {\n";
-    if (asFile)
-        page += "    var text = atob(data), bytes = new Uint8Array(text.length);\n"
-                "    for (var i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);\n"
-                "    var files = new DataTransfer();\n"
-                "    files.items.add(new File([bytes], \"image.jpg\", { type: \"image/jpeg\" }));\n"
-                "    document.getElementById(\"image\").files = files.files;\n";
-    else
-        page += "    document.getElementById(\"image\").value = data;\n";
-    page += "    document.getElementById(\"form\").submit();\n} catch (e) {\n"
+    page += "\"></form>\n<script>\nvar data = \"" + b64::encode(jpeg) + "\";\ntry {\n"
+            "    var text = atob(data), bytes = new Uint8Array(text.length);\n"
+            "    for (var i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);\n"
+            "    var files = new DataTransfer();\n"
+            "    files.items.add(new File([bytes], \"image.jpg\", { type: \"image/jpeg\" }));\n"
+            "    document.getElementById(\"image\").files = files.files;\n"
+            "    document.getElementById(\"form\").submit();\n} catch (e) {\n"
             "    document.getElementById(\"state\").textContent = \"This browser can't search for pictures.\";\n"
             "}\n</script>\n";
     return page;
@@ -165,9 +159,6 @@ const std::vector<ImageSearchEngine> &imageSearchEngines()
     static const std::vector<ImageSearchEngine> engines{
         {"google", "Google Lens", Upload::File, "https://lens.google.com/v3/upload?ep=ccm", "encoded_image",
          "&amp;q="},
-        {"bing", "Bing", Upload::Base64,
-         "https://www.bing.com/images/search?view=detailv2&amp;iss=sbiupload&amp;FORM=SBIHMP&amp;sbisrc=ImgPicker",
-         "imageBin", nullptr},
         {"yandex", "Yandex", Upload::Yandex,
          "https://yandex.com/images/touch/search?rpt=imageview&format=json&request="
          "%7B%22blocks%22%3A%5B%7B%22block%22%3A%22cbir-uploader__get-cbir-id%22%7D%5D%7D",
