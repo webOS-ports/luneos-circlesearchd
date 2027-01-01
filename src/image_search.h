@@ -18,7 +18,6 @@ struct ImageSearchEngine
     enum class Upload
     {
         File,   // the browser sends the form, with the picture as a file
-        Base64, // the browser sends the form, with the picture as base64 text
         Yandex, // sent from here; the reply names the results page
     };
 
