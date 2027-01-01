@@ -1,5 +1,6 @@
 {
  "allowedNames": ["com.webos.service.circlesearch"],
  "circlesearch.operation": ["dev"],
- "circlesearch.query": ["dev"]
+ "circlesearch.query": ["dev"],
+ "circlesearch.translator": ["dev"]
 }

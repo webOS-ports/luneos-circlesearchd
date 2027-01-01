@@ -38,6 +38,10 @@ include_directories(${CURL_INCLUDE_DIRS})
 pkg_check_modules(CRYPTO REQUIRED libcrypto)
 include_directories(${CRYPTO_INCLUDE_DIRS})
 
+# Tells what language a word is in, by the system's spelling dictionaries
+pkg_check_modules(HUNSPELL REQUIRED hunspell)
+include_directories(${HUNSPELL_INCLUDE_DIRS})
+
 webos_add_compiler_flags(ALL -Wall -Wextra)
 webos_add_linker_options(ALL --no-undefined)
 
@@ -53,7 +57,17 @@ target_link_libraries(luneos-circlesearchd
     ${LEPTONICA_LDFLAGS}
     ${CURL_LDFLAGS}
     ${CRYPTO_LDFLAGS}
+    ${HUNSPELL_LDFLAGS}
     pthread)
 
 webos_build_daemon()
 webos_build_system_bus_files()
+
+install(DIRECTORY translate-app/ DESTINATION ${WEBOS_INSTALL_WEBOS_APPLICATIONSDIR}/org.webosports.circlesearch.translate)
+
+# Unit tests, off unless asked for. See tests/README.md.
+option(BUILD_TESTING "Build the luneos-circlesearchd unit tests" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
