@@ -16,6 +16,7 @@ file(GLOB TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/unit/*.cpp)
 
 add_executable(luneos-circlesearchd-tests
     ${TEST_SOURCES}
+    ${PROJECT_SOURCE_DIR}/src/code_reader.cpp
     ${PROJECT_SOURCE_DIR}/src/image_search.cpp
     ${PROJECT_SOURCE_DIR}/src/known_words.cpp
     ${PROJECT_SOURCE_DIR}/src/ocr_engine.cpp
@@ -29,6 +30,7 @@ target_link_libraries(luneos-circlesearchd-tests
     ${LEPTONICA_LDFLAGS}
     ${CURL_LDFLAGS}
     ${HUNSPELL_LDFLAGS}
+    ${ZBAR_LDFLAGS}
     pthread)
 
 add_test(NAME luneos-circlesearchd-unit COMMAND luneos-circlesearchd-tests)

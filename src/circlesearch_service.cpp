@@ -4,6 +4,7 @@
 #include "circlesearch_service.h"
 
 #include "base64.h"
+#include "code_reader.h"
 #include "image_search.h"
 #include "known_words.h"
 #include "payload.h"
@@ -125,6 +126,7 @@ bool CircleSearchService::start()
     static LSMethod methods[] = {
         {"getStatus", &CircleSearchService::cbGetStatus, LUNA_METHOD_FLAGS_NONE},
         {"recognizeText", &CircleSearchService::cbRecognizeText, LUNA_METHOD_FLAGS_NONE},
+        {"readCodes", &CircleSearchService::cbReadCodes, LUNA_METHOD_FLAGS_NONE},
         {"translate", &CircleSearchService::cbTranslate, LUNA_METHOD_FLAGS_NONE},
         {"translated", &CircleSearchService::cbTranslated, LUNA_METHOD_FLAGS_NONE},
         {"visualSearch", &CircleSearchService::cbVisualSearch, LUNA_METHOD_FLAGS_NONE},
@@ -269,6 +271,24 @@ bool CircleSearchService::cbRecognizeText(LSHandle *sh, LSMessage *msg, void *ct
     if (!fillImageJob(sh, msg, j, JobKind::Ocr, job))
         return true;
     job.languages = payload::text(j, "languages");
+
+    LSMessageRef(msg);
+    job.msg = msg;
+    self->enqueue(std::move(job));
+    return true;
+}
+
+bool CircleSearchService::cbReadCodes(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<CircleSearchService *>(ctx);
+
+    json j;
+    if (!parsePayload(sh, msg, j))
+        return true;
+
+    Job job;
+    if (!fillImageJob(sh, msg, j, JobKind::Codes, job))
+        return true;
 
     LSMessageRef(msg);
     job.msg = msg;
@@ -474,6 +494,9 @@ void CircleSearchService::run(Job &job)
     case JobKind::Ocr:
         runOcr(job);
         break;
+    case JobKind::Codes:
+        runCodes(job);
+        break;
     case JobKind::Translate:
         runTranslate(job);
         break;
@@ -542,6 +565,25 @@ void CircleSearchService::runOcr(Job &job)
                      {"words", words}};
     // Tesseract's text is not always UTF-8, which dump() would throw at
     answer(job, reply.dump(-1, ' ', false, json::error_handler_t::replace));
+}
+
+void CircleSearchService::runCodes(Job &job)
+{
+    cv::Mat image;
+    std::string loadErr;
+    if (!loadJobImage(job, image, loadErr))
+    {
+        answer(job, errorReply(loadErr.c_str()));
+        return;
+    }
+
+    json codes = json::array();
+    for (const FoundCode &c : readCodes(image, job.roi))
+        codes.push_back(json{{"text", c.text},
+                             {"box", {{"x", c.box.x}, {"y", c.box.y}, {"w", c.box.width}, {"h", c.box.height}}}});
+
+    // A code can hold anything, which dump() would throw at
+    answer(job, json{{"returnValue", true}, {"codes", codes}}.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void CircleSearchService::runTranslate(Job &job)
